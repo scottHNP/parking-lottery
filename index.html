@@ -70,4 +70,381 @@
           <div class="slot-box w-full rounded-3xl p-6 sm:p-8 text-center border-4 border-slate-700 relative overflow-hidden">
             <div class="text-xs font-bold tracking-widest text-slate-400 uppercase mb-2">抽籤結果顯示幕</div>
             <div id="slotDisplay" class="h-32 flex items-center justify-center">
-              <span class="text-3xl font-black text-slate-400">準備抽籤
+              <span class="text-3xl font-black text-slate-400">準備抽籤</span>
+            </div>
+            <div id="winnerSubtext" class="text-sm text-slate-400 min-h-[24px] mt-2">請輸入資料後點擊抽籤</div>
+            <div id="resultNote" class="hidden mt-4 pt-3 border-t border-slate-700 text-xs text-slate-300">
+              📸 請自行截圖留存或回傳抽籤結果
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6">
+      <h3 class="text-lg font-black text-slate-800 mb-4">機車車位即時狀態看板</h3>
+      <div id="spotsGrid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"></div>
+    </section>
+
+    <section class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6 space-y-3">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <h3 class="text-lg font-black text-slate-800">⏳ 候補排序與空車位遞補名單</h3>
+        <span class="text-xs text-slate-500">依「候補1、候補2、候補3…」順序自動對應剩餘空車位</span>
+      </div>
+      <div id="waitlistBox" class="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 text-sm text-slate-600">
+        目前尚無候補住戶
+      </div>
+    </section>
+
+    <section class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6 space-y-4">
+      <div class="flex justify-between items-center flex-wrap gap-2">
+        <h3 class="text-lg font-black text-slate-800">📜 機車抽籤紀錄明細表</h3>
+        <div class="flex gap-2">
+          <button onclick="resetRecords()" class="px-4 py-2 bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold rounded-xl hover:bg-rose-100">🗑️ 重置所有紀錄</button>
+          <button onclick="syncFromCloud(true)" class="px-4 py-2 bg-slate-800 text-white text-xs font-bold rounded-xl hover:bg-slate-700">🔄 手動立即同步</button>
+        </div>
+      </div>
+      <div class="overflow-x-auto rounded-2xl border border-slate-200">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="bg-slate-50 text-slate-600 text-xs uppercase border-b border-slate-200">
+              <th class="py-3 px-4">抽籤結果 / 候補序</th><th class="py-3 px-4">戶號</th><th class="py-3 px-4">姓名</th><th class="py-3 px-4">時間</th>
+            </tr>
+          </thead>
+          <tbody id="recordsTableBody" class="divide-y divide-slate-100 text-sm">
+            <tr><td colspan="4" class="py-6 text-center text-slate-400">尚無抽籤紀錄</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const WEBHOOK_URL = "https://script.google.com/macros/s/AKfycbz8O6Sq52RmlzjAYkLTvzjw6F015VttYkSF-RHxC2yNAMdtTL4sAPvFQWQZKoIW5lA2/exec";
+    const STORAGE_KEY = "building_moto_lottery_v2";
+    const TYPE_LABEL = "機車車位";
+    const MOTO_SPOTS = ['1(室外)', '2(室外)', '3(室外)', '4(室外)', '5(室外)', '6(室外)', '22(室內)', '37(室內)', '38(室內)'];
+
+    let records = [];
+    let isDrawing = false;
+    let isSyncing = false;
+
+    function isWaitlistSpot(spot) {
+      return /^候補\d+/.test(String(spot || '').trim());
+    }
+
+    function setCloudStatus(mode, text) {
+      const dot = document.getElementById('statusDot');
+      const label = document.getElementById('statusText');
+      if (!dot || !label) return;
+      if (mode === 'ok') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+        label.className = 'font-medium text-emerald-300';
+      } else if (mode === 'sync') {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse';
+        label.className = 'font-medium text-amber-300';
+      } else {
+        dot.className = 'w-2.5 h-2.5 rounded-full bg-rose-400';
+        label.className = 'font-medium text-rose-300';
+      }
+      label.textContent = text;
+    }
+
+    function saveLocal() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records)); } catch (e) {}
+    }
+
+    function loadLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        records = Array.isArray(parsed)
+          ? parsed.filter(r => r.typeLabel === TYPE_LABEL)
+          : [];
+      } catch (e) {
+        records = [];
+      }
+    }
+
+    function sendJsonp(params, onSuccess, onTimeout) {
+      const cbName = "cb_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
+      const script = document.createElement("script");
+      let finished = false;
+
+      const timer = setTimeout(() => {
+        if (finished) return;
+        finished = true;
+        if (script.parentNode) script.parentNode.removeChild(script);
+        window[cbName] = function() {};
+        if (onTimeout) onTimeout();
+      }, 20000);
+
+      window[cbName] = function(data) {
+        clearTimeout(timer);
+        if (script.parentNode) script.parentNode.removeChild(script);
+        try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+        if (finished) return;
+        finished = true;
+        if (onSuccess) onSuccess(data);
+      };
+
+      const query = new URLSearchParams({ ...params, callback: cbName, _: String(Date.now()) });
+      script.onerror = function() {
+        clearTimeout(timer);
+        if (finished) return;
+        finished = true;
+        if (script.parentNode) script.parentNode.removeChild(script);
+        window[cbName] = function() {};
+        if (onTimeout) onTimeout();
+      };
+      script.src = `${WEBHOOK_URL}?${query.toString()}`;
+      document.body.appendChild(script);
+    }
+
+    function autoPushDraw(record, attempt = 1) {
+      isSyncing = true;
+      setCloudStatus('sync', attempt === 1 ? '自動寫入雲端中...' : `自動重試同步中 (${attempt}/3)...`);
+
+      sendJsonp(
+        {
+          action: "draw",
+          typeLabel: record.typeLabel,
+          spot: record.spot,
+          unit: record.unit,
+          name: record.name,
+          time: record.time
+        },
+        () => {
+          isSyncing = false;
+          setCloudStatus('ok', '雲端已自動同步');
+          syncFromCloud(false);
+        },
+        () => {
+          if (attempt < 3) {
+            setTimeout(() => autoPushDraw(record, attempt + 1), 2000);
+          } else {
+            isSyncing = false;
+            setCloudStatus('err', '雲端稍忙（稍後自動補同步）');
+          }
+        }
+      );
+    }
+
+    function syncFromCloud(showIndicator = false) {
+      if (isDrawing || isSyncing) return;
+      isSyncing = true;
+      if (showIndicator) setCloudStatus('sync', '正在同步雲端...');
+
+      sendJsonp(
+        {},
+        (data) => {
+          isSyncing = false;
+          if (Array.isArray(data)) {
+            records = data.filter(r => r.typeLabel === TYPE_LABEL);
+            saveLocal();
+            renderAll();
+            setCloudStatus('ok', '雲端已自動同步');
+          } else {
+            setCloudStatus('err', '雲端連線不穩（背景重試中）');
+          }
+        },
+        () => {
+          isSyncing = false;
+          setCloudStatus('err', '雲端連線不穩（背景重試中）');
+        }
+      );
+    }
+
+    function getAvailableSpots() {
+      const taken = records
+        .filter(r => !isWaitlistSpot(r.spot))
+        .map(r => r.spot);
+      return MOTO_SPOTS.filter(s => !taken.includes(s));
+    }
+
+    function getNextWaitlistLabel() {
+      const waitlistCount = records.filter(r => isWaitlistSpot(r.spot)).length;
+      return `候補${waitlistCount + 1}`;
+    }
+
+    function startDraw() {
+      if (isDrawing) return;
+
+      const unit = document.getElementById('unitInput').value.trim();
+      const name = document.getElementById('nameInput').value.trim();
+
+      if (!unit || !name) {
+        alert('請填寫住戶號碼與姓名');
+        return;
+      }
+
+      const exists = records.find(r => String(r.unit).trim() === unit);
+      if (exists) {
+        alert(`住戶 ${unit} 已經抽過機車車位囉！結果為：${exists.spot}`);
+        return;
+      }
+
+      isDrawing = true;
+      const drawBtn = document.getElementById('drawBtn');
+      drawBtn.disabled = true;
+      drawBtn.classList.add('opacity-50', 'cursor-not-allowed');
+
+      const slotDisplay = document.getElementById('slotDisplay');
+      const winnerSubtext = document.getElementById('winnerSubtext');
+      winnerSubtext.textContent = `正在為 ${unit} ${name} 隨機抽籤中...`;
+
+      const nextWaitlist = getNextWaitlistLabel();
+      const animPool = [...MOTO_SPOTS, nextWaitlist];
+      const animInterval = setInterval(() => {
+        const pick = animPool[Math.floor(Math.random() * animPool.length)];
+        slotDisplay.innerHTML = `<span class="text-4xl font-black text-amber-300 animate-pulse">${pick}</span>`;
+      }, 90);
+
+      setTimeout(() => {
+        clearInterval(animInterval);
+
+        const available = getAvailableSpots();
+        let spot = "";
+        if (available.length === 0) {
+          spot = getNextWaitlistLabel();
+        } else if (Math.random() < 0.5) {
+          spot = getNextWaitlistLabel();
+        } else {
+          spot = available[Math.floor(Math.random() * available.length)];
+        }
+
+        const time = new Date().toLocaleString("zh-TW", { hour12: false });
+        const record = { typeLabel: TYPE_LABEL, spot, unit, name, time };
+
+        records.push(record);
+        saveLocal();
+
+        if (isWaitlistSpot(spot)) {
+          slotDisplay.innerHTML = `<span class="text-4xl font-black text-amber-400">⏳ ${spot}</span>`;
+          winnerSubtext.innerHTML = `<span class="text-amber-300 font-bold">${unit} ${name}</span> 列入 <span class="text-amber-300 font-bold">${spot}</span>，若有空車位將依序遞補`;
+        } else {
+          slotDisplay.innerHTML = `<span class="text-4xl font-black text-emerald-400">${spot}</span>`;
+          winnerSubtext.innerHTML = `<span class="text-emerald-300 font-bold">${unit} ${name}</span> 成功抽中 ${spot}！`;
+          if (typeof confetti === 'function') {
+            confetti({ particleCount: 90, spread: 70, origin: { y: 0.6 } });
+          }
+        }
+
+        document.getElementById('resultNote').classList.remove('hidden');
+        document.getElementById('unitInput').value = '';
+        document.getElementById('nameInput').value = '';
+        renderAll();
+
+        autoPushDraw(record, 1);
+
+        isDrawing = false;
+        drawBtn.disabled = false;
+        drawBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+      }, 1800);
+    }
+
+    function resetRecords() {
+      const pwd = prompt("請輸入管理員重置密碼：");
+      if (pwd === null) return;
+      if (pwd !== "8888") {
+        alert("密碼錯誤！");
+        return;
+      }
+      if (!confirm("確定要清空所有抽籤紀錄嗎？")) return;
+
+      records = [];
+      saveLocal();
+      document.getElementById('slotDisplay').innerHTML = `<span class="text-3xl font-black text-slate-400">準備抽籤</span>`;
+      document.getElementById('winnerSubtext').textContent = `請輸入資料後點擊抽籤`;
+      document.getElementById('resultNote').classList.add('hidden');
+      renderAll();
+
+      setCloudStatus('sync', '自動清空雲端中...');
+      sendJsonp(
+        { action: "reset" },
+        () => { setCloudStatus('ok', '雲端已清空'); alert("已清空本地與雲端紀錄！"); },
+        () => { setCloudStatus('err', '雲端連線不穩'); alert("已清空本地紀錄，請稍後確認雲端狀態。"); }
+      );
+    }
+
+    function renderAll() {
+      const availableSpots = getAvailableSpots();
+      const waitlistRecords = records.filter(r => isWaitlistSpot(r.spot));
+
+      document.getElementById('motoCountBadge').textContent = `剩 ${availableSpots.length} 格`;
+      document.getElementById('waitlistCountBadge').textContent = `候補 ${waitlistRecords.length} 人`;
+
+      const grid = document.getElementById('spotsGrid');
+      grid.innerHTML = '';
+      MOTO_SPOTS.forEach((spot) => {
+        const winner = records.find(r => r.spot === spot);
+        const card = document.createElement('div');
+        if (winner) {
+          card.className = 'p-3.5 rounded-2xl bg-slate-100 border border-slate-300 flex flex-col justify-between';
+          card.innerHTML = `<div class="flex justify-between"><span class="font-black text-slate-400 line-through">${spot}</span><span class="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-600">已抽出</span></div><div class="mt-2 text-xs font-bold text-slate-700 truncate">${winner.unit} ${winner.name}</div>`;
+        } else {
+          const backupIndex = availableSpots.indexOf(spot);
+          const candidate = waitlistRecords[backupIndex];
+          const subNote = candidate
+            ? `可遞補：${candidate.spot}（${candidate.unit} ${candidate.name}）`
+            : '空車位等待中';
+          card.className = 'p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-300 flex flex-col justify-between';
+          card.innerHTML = `<div class="flex justify-between"><span class="font-black text-emerald-900">${spot}</span><span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-200 text-emerald-800">可抽籤</span></div><div class="mt-2 text-xs text-emerald-700 truncate">${subNote}</div>`;
+        }
+        grid.appendChild(card);
+      });
+
+      const waitlistBox = document.getElementById('waitlistBox');
+      if (waitlistRecords.length === 0) {
+        waitlistBox.innerHTML = '<div class="text-slate-500">目前尚無候補住戶</div>';
+      } else {
+        waitlistBox.innerHTML = `
+          <div class="space-y-2">
+            ${waitlistRecords.map((w, idx) => {
+              const assignedSpot = availableSpots[idx];
+              const statusHtml = assignedSpot
+                ? `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">可遞補車位：${assignedSpot}</span>`
+                : `<span class="px-2.5 py-1 rounded-full text-xs font-bold bg-slate-200 text-slate-600">暫無空車位遞補</span>`;
+              return `
+                <div class="flex items-center justify-between gap-2 bg-white px-3.5 py-2.5 rounded-xl border border-amber-200 flex-wrap">
+                  <div class="flex items-center gap-2.5">
+                    <span class="font-black text-amber-700">${w.spot}</span>
+                    <span class="font-bold text-slate-800">${w.unit}</span>
+                    <span class="text-slate-600">${w.name}</span>
+                  </div>
+                  ${statusHtml}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      }
+
+      const tbody = document.getElementById('recordsTableBody');
+      if (records.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="py-6 text-center text-slate-400">尚無抽籤紀錄</td></tr>';
+        return;
+      }
+      tbody.innerHTML = records.map(r => {
+        const isWait = isWaitlistSpot(r.spot);
+        return `
+          <tr class="hover:bg-slate-50 transition">
+            <td class="py-3 px-4 font-black ${isWait ? 'text-amber-600' : 'text-teal-700'}">${r.spot}</td>
+            <td class="py-3 px-4 font-bold text-slate-700">${r.unit}</td>
+            <td class="py-3 px-4 text-slate-700">${r.name}</td>
+            <td class="py-3 px-4 text-xs text-slate-500">${r.time}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    loadLocal();
+    renderAll();
+    syncFromCloud(true);
+
+    setInterval(() => {
+      syncFromCloud(false);
+    }, 15000);
+  </script>
+</body>
+</html>
