@@ -39,4 +39,35 @@
       </div>
       <div class="flex items-center gap-2">
         <span id="waitlistCountBadge" class="text-xs font-bold px-3 py-1 rounded-full bg-amber-100 text-amber-800">候補 0 人</span>
-        <span id="motoCountBadge" class="text-xs font-bold px-3 py
+        <span id="motoCountBadge" class="text-xs font-bold px-3 py-1 rounded-full bg-teal-100 text-teal-800">剩 9 格</span>
+      </div>
+    </div>
+
+    <section class="bg-white rounded-3xl shadow-md border border-slate-200 overflow-hidden">
+      <div class="p-6 sm:p-8 grid md:grid-cols-2 gap-8 items-center">
+        <div class="space-y-5">
+          <div>
+            <span class="inline-block px-3 py-1 rounded-full text-xs font-bold bg-teal-100 text-teal-700 mb-2">目前抽籤：機車車位</span>
+            <h2 class="text-2xl font-black text-slate-800">請填寫住戶資訊</h2>
+            <p class="text-sm text-slate-500 mt-1">每戶限抽一次。未抽中車位者將依序編為「候補1、候補2、候補3…」，若有空車位將由候補依序遞上。</p>
+          </div>
+          <div class="space-y-4">
+            <div>
+              <label class="block text-sm font-bold text-slate-700 mb-1.5">住戶號碼 <span class="text-rose-500">*</span></label>
+              <input type="text" id="unitInput" placeholder="例如：3樓之2 或 4-5" class="w-full px-4 py-3.5 rounded-xl border-2 border-slate-200 focus:border-teal-500 outline-none text-lg font-medium">
+            </div>
+            <div>
+              <label class="block text-sm font-bold text-slate-700 mb-1.5">住戶姓名 <span class="text-rose-500">*</span></label>
+              <input type="text" id="nameInput" placeholder="請輸入姓名" class="w-full px-4 py-3.5 rounded-xl border-2 border-slate-200 focus:border-teal-500 outline-none text-lg font-medium">
+            </div>
+          </div>
+          <button id="drawBtn" onclick="startDraw()" class="w-full py-4 px-6 rounded-2xl bg-gradient-to-r from-teal-600 to-emerald-600 text-white font-black text-xl shadow-lg transition flex items-center justify-center gap-2 cursor-pointer hover:opacity-95">
+            <span>🎲</span><span>開始抽籤</span>
+          </button>
+        </div>
+
+        <div class="flex flex-col items-center justify-center">
+          <div class="slot-box w-full rounded-3xl p-6 sm:p-8 text-center border-4 border-slate-700 relative overflow-hidden">
+            <div class="text-xs font-bold tracking-widest text-slate-400 uppercase mb-2">抽籤結果顯示幕</div>
+            <div id="slotDisplay" class="h-32 flex items-center justify-center">
+              <span class="text-3xl font-black text-slate-400">準備抽籤
